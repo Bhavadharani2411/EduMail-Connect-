@@ -3,6 +3,7 @@ import google.generativeai as genai
 import smtplib
 import ssl
 import os
+import time
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 
@@ -10,46 +11,116 @@ from email.mime.multipart import MIMEMultipart
 genai.configure(api_key="AIzaSyBhWYLP-9XhUQ9ZlBXWD7--7Q8iH7MGTkg")
 model = genai.GenerativeModel('gemini-2.5-flash')
 DB_FILE = "student_requests.txt"
+BASE_URL = "https://nm6sqwm46yas9rb7dgdhza.streamlit.app/".strip("/") 
 
-# !!! IMPORTANT !!!
-# Deploy pannathum intha URL-ah unga actual website URL-ku mathunga (eg: https://my-app.streamlit.app)
-# Localhost-la check panna "http://localhost:8501" nu vechukonga
-BASE_URL = "https://nm6sqwm46yas9rb7dgdhza.streamlit.app/" 
+# --- 2. HIGH VISIBILITY UI THEME ---
+def apply_design():
+    st.markdown("""
+    <style>
+    /* Global Background */
+    .stApp {
+        background: linear-gradient(135deg, #f0f4f8 0%, #d9e2ec 100%);
+    }
+    
+    /* Sidebar Styling */
+    [data-testid="stSidebar"] {
+        background-color: #102a43 !important;
+    }
+    [data-testid="stSidebar"] * {
+        color: #ffffff !important;
+    }
 
-# --- 2. DATABASE FUNCTIONS ---
+    /* INPUT BOX VISIBILITY FIX */
+    /* Intha section thaan input boxes-ah nalla highlight panni kaatum */
+    .stTextInput > div > div > input, 
+    .stTextArea > div > div > textarea {
+        background-color: #ffffff !important; /* White background */
+        color: #000000 !important; /* Pure Black text */
+        border: 2px solid #102a43 !important; /* Dark Blue border */
+        border-radius: 8px !important;
+        font-weight: 500 !important;
+    }
+
+    /* Target specifically sidebar inputs to make them visible */
+    section[data-testid="stSidebar"] .stTextInput input {
+        background-color: #ffffff !important;
+        color: #000000 !important;
+        border: 2px solid #334e68 !important;
+    }
+
+    /* Main Card Styling */
+    .main-card {
+        background-color: #ffffff;
+        padding: 30px;
+        border-radius: 15px;
+        box-shadow: 0 4px 20px rgba(0,0,0,0.1);
+        border-top: 5px solid #102a43;
+        margin-bottom: 20px;
+    }
+    
+    /* Thank You Card */
+    .thanks-card {
+        background-color: #ffffff;
+        padding: 50px;
+        border-radius: 20px;
+        text-align: center;
+        box-shadow: 0 10px 40px rgba(0,0,0,0.15);
+        border: 3px solid #28a745;
+    }
+
+    /* Headings */
+    h1, h2, h3 {
+        color: #102a43 !important;
+        font-family: 'Inter', sans-serif;
+        font-weight: 700 !important;
+    }
+
+    /* Buttons */
+    .stButton>button {
+        background-color: #102a43 !important;
+        color: white !important;
+        border-radius: 8px;
+        padding: 12px 24px;
+        font-weight: bold;
+        transition: 0.3s;
+        border: none;
+    }
+    .stButton>button:hover {
+        background-color: #243b53 !important;
+        box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+    }
+    </style>
+    """, unsafe_allow_html=True)
+
+# --- 3. DATABASE LOGIC ---
 def update_record(roll_no, status, name="", reason="", mail_content=""):
     lines = []
     if os.path.exists(DB_FILE):
         with open(DB_FILE, "r") as f:
             lines = f.readlines()
     
-    found = False
-    new_lines = []
+    found, new_lines = False, []
     for line in lines:
         if line.startswith(f"{roll_no}|"):
             parts = line.strip().split("|")
-            current_status = parts[1]
-            
-            # Status upgrade logic: SENT -> OPENED -> APPROVED
-            if current_status == "APPROVED":
-                new_status = "APPROVED"
-            elif current_status == "OPENED" and status == "SENT":
-                new_status = "OPENED"
+            curr_s = parts[1]
+            if curr_s == "APPROVED" or status == "APPROVED":
+                new_s = "APPROVED"
+            elif curr_s == "OPENED" or status == "OPENED":
+                new_s = "OPENED"
             else:
-                new_status = status
-            
+                new_s = "SENT"
             n = name if name else parts[2]
             r = reason if reason else parts[3]
             m = mail_content.replace("\n", " [BR] ") if mail_content else parts[4]
-            new_lines.append(f"{roll_no}|{new_status}|{n}|{r}|{m}\n")
+            new_lines.append(f"{roll_no}|{new_s}|{n}|{r}|{m}\n")
             found = True
         else:
             new_lines.append(line)
     
     if not found:
-        m_clean = mail_content.replace("\n", " [BR] ")
-        new_lines.append(f"{roll_no}|{status}|{name}|{reason}|{m_clean}\n")
-        
+        m_cl = mail_content.replace("\n", " [BR] ")
+        new_lines.append(f"{roll_no}|{status}|{name}|{reason}|{m_cl}\n")
     with open(DB_FILE, "w") as f:
         f.writelines(new_lines)
 
@@ -58,136 +129,112 @@ def get_record(roll_no):
     with open(DB_FILE, "r") as f:
         for line in f:
             if line.startswith(f"{roll_no}|"):
-                parts = line.strip().split("|")
-                return {"status": parts[1], "name": parts[2], "reason": parts[3], "mail": parts[4].replace(" [BR] ", "\n")}
+                p = line.strip().split("|")
+                return {"status": p[1], "name": p[2], "reason": p[3], "mail": p[4].replace(" [BR] ", "\n")}
     return None
 
-# --- 3. EMAIL SENDING LOGIC ---
-def send_html_email(sender, password, receiver, subject, body, roll_no):
-    try:
-        msg = MIMEMultipart()
-        msg['From'] = sender
-        msg['To'] = receiver
-        msg['Subject'] = subject
-
-        approval_link = f"{BASE_URL}/?id={roll_no}"
-        # Tracking image URL
-        pixel_url = f"{BASE_URL}/?open_id={roll_no}"
-        
-        html_body = body.replace('\n', '<br>')
-
-        html_content = f"""
-        <html>
-            <body style="font-family: Arial, sans-serif; background-color: #f4f4f4; padding: 20px;">
-                <div style="background-color: white; padding: 30px; border-radius: 15px; border: 1px solid #ddd; max-width: 600px; margin: auto;">
-                    <h2 style="color: #333;">New Request</h2>
-                    <p style="font-size: 16px; color: #555;">{html_body}</p>
-                    <br>
-                    <a href="{approval_link}" 
-                       style="background-color: #28a745; color: white; padding: 15px 25px; text-decoration: none; border-radius: 8px; font-weight: bold; display: inline-block;">
-                       Click Here to Approve
-                    </a>
-                    <p style="font-size: 11px; color: #aaa; margin-top: 30px;">This mail is tracked to verify the recipient has opened it.</p>
-                </div>
-                <img src="{pixel_url}" width="1" height="1" style="display:none;">
-            </body>
-        </html>
-        """
-        msg.attach(MIMEText(html_content, 'html'))
-        context = ssl.create_default_context()
-        with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=context) as server:
-            server.login(sender, password)
-            server.send_message(msg)
-        return True
-    except Exception as e:
-        st.error(f"Error: {e}")
-        return False
-
-# --- 4. STREAMLIT APP UI ---
-st.set_page_config(page_title="EduMail", page_icon="🎓")
-
-# CHECKING URL PARAMETERS
+# --- 4. URL HANDLING ---
 params = st.query_params
 
-# A. HIDDEN TRACKING PIXEL LOGIC
 if "open_id" in params:
-    oid = params["open_id"]
-    update_record(oid, "OPENED")
-    st.write("Tracking...") # Minimal text
+    update_record(params["open_id"], "OPENED")
+    st.write(".")
     st.stop()
 
-# B. PROFESSOR PORTAL (AFTER CLICKING APPROVE)
 if "id" in params:
-    pid = params["id"]
-    update_record(pid, "OPENED") # Click pannale 'Opened' status update aagum
-    
-    st.title("✅ Thank You!")
-    st.subheader("The request has been reviewed.")
-    
-    data = get_record(pid)
+    apply_design()
+    sid = params["id"]
+    update_record(sid, "OPENED")
+    data = get_record(sid)
     if data:
-        st.write(f"**From:** {data['name']} (ID: {pid})")
         if data["status"] == "APPROVED":
-            st.success("You have successfully approved this request.")
+            st.markdown(f"""
+                <div class="thanks-card">
+                    <h1 style="color: #28a745 !important;">✅ Approved Successfully!</h1>
+                    <p style="font-size: 20px; color: #333;">The request from <b>{data['name']}</b> has been approved.</p>
+                    <p style="color: #666;">Thank you for your response.</p>
+                </div>
+            """, unsafe_allow_html=True)
+            st.balloons()
         else:
-            if st.button("Confirm Approval", type="primary"):
-                update_record(pid, "APPROVED")
-                st.success("The student will be notified that you have approved the request.")
-                st.balloons()
+            st.markdown(f"<div class='main-card'>", unsafe_allow_html=True)
+            st.title("👨‍🏫 Professor Portal")
+            st.markdown(f"### Student Request: {data['name']} ({sid})")
+            st.write(f"**Subject:** {data['reason']}")
+            st.info(data['mail'])
+            if st.button("CONFIRM APPROVAL", type="primary", use_container_width=True):
+                update_record(sid, "APPROVED")
+                st.rerun()
+            st.markdown("</div>", unsafe_allow_html=True)
     else:
-        st.error("Invalid ID.")
+        st.error("Request Not Found.")
     st.stop()
 
-# C. STUDENT VIEW
-st.title("🎓 EduMail Connect")
+# --- 5. STUDENT APP ---
+st.set_page_config(page_title="EduMail Connect", page_icon="🎓")
+apply_design()
 
 with st.sidebar:
-    st.header("🔑 Your Credentials")
-    user_mail = st.text_input("Your Gmail Address")
-    user_pass = st.text_input("App Password", type="password")
+    st.markdown("### 🔑 Student Credentials")
+    u_mail = st.text_input("Your Gmail", placeholder="example@gmail.com")
+    u_pass = st.text_input("App Password", type="password", help="Use 16-digit App Password")
+    st.divider()
+    st.info("💡 Make sure to use Gmail App Password.")
 
-tab1, tab2 = st.tabs(["📝 Create Request", "📊 Status Tracker"])
+st.title("🎓 EduMail Connect")
+st.markdown("Professional Academic Request Generator")
 
-with tab1:
-    col1, col2 = st.columns(2)
-    name = col1.text_input("Your Name")
-    roll = col2.text_input("Roll Number")
-    reason = st.text_area("Reason for request")
+st.markdown("<div class='main-card'>", unsafe_allow_html=True)
+st.subheader("📝 Request Details")
+c1, c2 = st.columns(2)
+with c1:
+    s_name = st.text_input("Full Name", placeholder="Enter your name")
+with c2:
+    s_roll = st.text_input("Roll Number", placeholder="Enter your roll no")
 
-    if st.button("Generate Mail Draft"):
-        if name and roll and reason:
-            prompt = f"Write a formal academic email from {name} (Roll: {roll}) to a Professor. Context: {reason}."
+s_reason = st.text_area("Reason for Request", placeholder="E.g. On-Duty for Symposium, Leave for personal work...")
+
+if st.button("✨ Generate AI Draft", use_container_width=True):
+    if s_name and s_roll and s_reason:
+        with st.spinner("AI is writing..."):
+            prompt = f"Write a professional college email from student {s_name} (Roll: {s_roll}) to a Professor. Reason: {s_reason}."
             st.session_state['draft'] = model.generate_content(prompt).text
+    else:
+        st.error("Please fill all details.")
+
+if 'draft' in st.session_state:
+    st.divider()
+    body = st.text_area("Final Review:", value=st.session_state['draft'], height=250)
+    p_email = st.text_input("Professor's Email Address", placeholder="professor@college.edu")
+    
+    if st.button("🚀 Send Email to Professor", type="primary", use_container_width=True):
+        if u_mail and u_pass and p_email:
+            px_url = f"{BASE_URL}/?open_id={s_roll}"
+            ap_url = f"{BASE_URL}/?id={s_roll}"
+            msg = MIMEMultipart()
+            msg['From'], msg['To'], msg['Subject'] = u_mail, p_email, f"Academic Request: {s_name} ({s_roll})"
+            html = f"""
+            <html>
+            <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
+                <div style="border: 1px solid #ddd; padding: 25px; border-radius: 12px; max-width: 600px; background-color: #ffffff;">
+                    <p>{body.replace(chr(10), '<br>')}</p>
+                    <br>
+                    <a href="{ap_url}" style="background-color: #102a43; color: #ffffff; padding: 12px 25px; text-decoration: none; border-radius: 8px; font-weight: bold; display: inline-block;">View & Approve Request</a>
+                    <img src="{px_url}" width="1" height="1" style="display:none;">
+                </div>
+            </body>
+            </html>
+            """
+            msg.attach(MIMEText(html, 'html'))
+            try:
+                context = ssl.create_default_context()
+                with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=context) as s:
+                    s.login(u_mail, u_pass)
+                    s.send_message(msg)
+                update_record(s_roll, "SENT", s_name, s_reason, body)
+                st.success("✅ Email Sent Successfully!")
+            except Exception as e:
+                st.error(f"❌ Failed: {e}")
         else:
             st.error("Please fill all details.")
-
-    if 'draft' in st.session_state:
-        edited = st.text_area("Finalize Content:", value=st.session_state['draft'], height=200)
-        p_email = st.text_input("Professor's Email")
-        
-        if st.button("Send To Professor"):
-            if not user_mail or not user_pass or not p_email:
-                st.error("Missing credentials!")
-            else:
-                if send_html_email(user_mail, user_pass, p_email, f"New Request from {name}", edited, roll):
-                    update_record(roll, "SENT", name, reason, edited)
-                    st.success("Email sent! You can now track status in the next tab.")
-                else:
-                    st.error("Failed to send.")
-
-with tab2:
-    st.subheader("Live Status Tracker")
-    track_id = st.text_input("Enter your Roll Number:")
-    if track_id:
-        res = get_record(track_id)
-        if res:
-            status = res['status']
-            if status == "SENT":
-                st.warning("📩 **Status: SENT** (Professor has not opened the email yet)")
-            elif status == "OPENED":
-                st.info("🔵 **Status: OPENED** (Professor has opened and viewed your email!)")
-            elif status == "APPROVED":
-                st.success("✅ **Status: APPROVED** (The Professor has approved your request!)")
-        else:
-
-            st.info("No record found.")
+st.markdown("</div>", unsafe_allow_html=True)
