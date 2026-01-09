@@ -14,7 +14,7 @@ DB_FILE = "student_requests.txt"
 # !!! IMPORTANT !!!
 # Deploy pannathum intha URL-ah unga actual website URL-ku mathunga (eg: https://my-app.streamlit.app)
 # Localhost-la check panna "http://localhost:8501" nu vechukonga
-BASE_URL = "http://localhost:8501" 
+BASE_URL = "https://nm6sqwm46yas9rb7dgdhza.streamlit.app/" 
 
 # --- 2. DATABASE FUNCTIONS ---
 def update_record(roll_no, status, name="", reason="", mail_content=""):
@@ -189,4 +189,5 @@ with tab2:
             elif status == "APPROVED":
                 st.success("✅ **Status: APPROVED** (The Professor has approved your request!)")
         else:
+
             st.info("No record found.")
